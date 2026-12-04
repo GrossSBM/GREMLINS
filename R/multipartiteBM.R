@@ -18,7 +18,7 @@
 #'               are used as starting points. Networks with \code{laplace} or \code{ZIgaussian} distributions are not used for the initialisation.
 #'               If \code{initBM = FALSE}, a hierarchical clustering is used. Missing values (NA) are allowed in both cases.
 #'               Default value  \code{= TRUE}
-#' @param keep an optional boolean. If TRUE  return the estimated parameters for intermediate visited models. Otherwise, only the better model (in ICL sense) is the ouput. Default value \code{= FALSE}.
+#' @param keep an optional boolean. If TRUE  return the estimated parameters of all the models fitted during the search of the numbers of blocks: the models visited along the search and their neighbours (obtained by splitting a block or merging two blocks), one per vector of numbers of blocks (the one with the highest likelihood). Otherwise, only the better model (in ICL sense) is the ouput. Default value \code{= FALSE}.
 #' @param verbose an optional boolean. If  TRUE, display the current step of the search algorithm
 #' @param nbCores an optional integer specifying the number or cores used for the estimation. Not parallelized on windows. If \code{ncores = NULL}, then half of the cores are used.
 #' @param maxiterVE an optional integer  specifying the maximum number of iterations in the VE step of the VEM algorithm. If NULL then default value  \code{= 1000}
@@ -220,11 +220,15 @@ multipartiteBM <- function(list_Net, v_distrib = NULL, namesFG = NULL, v_Kmin = 
   }
 
   #----------------------   ESTIMATION starting from each initial classification
+  # the search (and pastICL, which stops a search reaching a model already accepted) only uses
+  # the paths; the neighbours fitted along them are added to the results when keep = TRUE
   R <- list()
   pastICL <- c()
   for (i in seq_along(collectionTestedClassifInit)) {
-    R1 <- dataR6$searchNbClusters(collectionTestedClassifInit[[i]], Kmin = v_Kmin, Kmax = v_Kmax, pastICL = pastICL, verbose = verbose, nbCores = nbCores, maxiterVE = maxiterVE, maxiterVEM = maxiterVEM)
+    search <- dataR6$searchNbClusters(collectionTestedClassifInit[[i]], Kmin = v_Kmin, Kmax = v_Kmax, pastICL = pastICL, verbose = verbose, nbCores = nbCores, maxiterVE = maxiterVE, maxiterVEM = maxiterVEM)
+    R1 <- search$path
     R <- c(R, R1)
+    if (keep) R <- c(R, search$neighbours)
     pastICL <- c(pastICL, sapply(R1, function(e) {
       e$ICL
     }))

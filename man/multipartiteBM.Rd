@@ -44,7 +44,7 @@ are used as starting points. Networks with \code{laplace} or \code{ZIgaussian} d
 If \code{initBM = FALSE}, a hierarchical clustering is used. Missing values (NA) are allowed in both cases.
 Default value  \code{= TRUE}}
 
-\item{keep}{an optional boolean. If TRUE  return the estimated parameters for intermediate visited models. Otherwise, only the better model (in ICL sense) is the ouput. Default value \code{= FALSE}.}
+\item{keep}{an optional boolean. If TRUE  return the estimated parameters of all the models fitted during the search of the numbers of blocks: the models visited along the search and their neighbours (obtained by splitting a block or merging two blocks), one per vector of numbers of blocks (the one with the highest likelihood). Otherwise, only the better model (in ICL sense) is the ouput. Default value \code{= FALSE}.}
 
 \item{verbose}{an optional boolean. If  TRUE, display the current step of the search algorithm}
 

@@ -77,6 +77,29 @@ varEMMBM <- function(dataR6,classifInit,tauInit = NULL, maxiterVE = NULL,maxiter
 
 
 
+  ## Transforms of the data which do not change during the VEM, computed once
+  ## (see prepareDataVEM) instead of at each VE iteration
+  dataE <- lapply(1:cardE, function(e) prepareDataVEM(list_Mat[[e]], list_MaskNA[[e]], v_distrib[e]))
+
+  ## For each functional group q, the terms of the VE step: one per network
+  ## where q is involved, with the data oriented so that q is in rows
+  termsVE <- lapply(1:dataR6$Q, function(q) {
+    w_q <- where_q[[q]]
+    lapply(seq_len(nrow(w_q)), function(k) {
+      e <- w_q[k, 1]
+      side <- w_q[k, 2]
+      second_index <- matE[e, ifelse(side == 1, 2, 1)]
+      colLBM <- (second_index >= 1) & (side == 2) # q in columns of an incidence matrix
+      list(e = e, distrib = v_distrib[e],
+           qprime = if (second_index < 1) q else second_index,
+           transposeTheta = colLBM,
+           data = if (colLBM) lapply(dataE[[e]], t) else dataE[[e]],
+           # directed sbm: q also plays a role in columns
+           dataT = if (second_index < 0) lapply(dataE[[e]], t) else NULL)
+    })
+  })
+
+
   ######################
   # Algo begins
   #####################
@@ -96,38 +119,28 @@ varEMMBM <- function(dataR6,classifInit,tauInit = NULL, maxiterVE = NULL,maxiter
       if (gc < 1) {  #for sbm sym or notsym
          gc <- gr
       }
-      #   #useful matrix
-      #   Unitmdiag <- matrix(1,nrow = n_q[gr],ncol = n_q[gc])
-      #   diag(Unitmdiag) <- 0
-      #   Unit <- Unitmdiag
-      # }else{
-      #   Unit <- matrix(1,nrow = n_q[gr],ncol = n_q[gc])
-      # }
+      d <- dataE[[e]]
+      # sum over the pairs (i,j) of tau_iq tau_jl X_ij
+      sumTau <- function(X) crossprod(crossprod(X, tau[[gr]]), tau[[gc]])
+      Denom <- sumTau(list_MaskNA[[e]])
 
-      Denom <- crossprod(crossprod(list_MaskNA[[e]], tau[[gr]]), tau[[gc]])
-      mu <- crossprod(crossprod(list_Mat[[e]], tau[[gr]]), tau[[gc]])
-
-      if (v_distrib[e] %in% c('poisson','bernoulli')) { #bernoulli or poisson distribution same expression for M step
-        list_theta_e <- mu  / Denom
-      }
-      if (v_distrib[e]  %in% c('gaussian', 'ZIgaussian')) {
-        list_theta_e <- list()
-        list_theta_e$mean <- mu / Denom
-        A <- crossprod(crossprod(list_Mat[[e]]^2, tau[[gr]]), tau[[gc]]) / Denom
-        list_theta_e$var <-  A - list_theta_e$mean^2
-      }
-      if (v_distrib[e] == 'ZIgaussian') {
-        NonZeros_e  <- list_Mat[[e]] != 0
-        list_theta_e$mean <- mu / crossprod(crossprod(NonZeros_e, tau[[gr]]), tau[[gc]])
-        A <- crossprod(crossprod(list_Mat[[e]]^2, tau[[gr]]), tau[[gc]]) /  crossprod(crossprod(NonZeros_e, tau[[gr]]), tau[[gc]])
-        list_theta_e$var <-  A - list_theta_e$mean^2
-        list_theta_e$p0 <- 1 - crossprod(crossprod(NonZeros_e, tau[[gr]]), tau[[gc]]) / Denom
-      }
-      if (v_distrib[e] == 'laplace') {
-          Omega <- list_Mat[[e]]
-          diag(Omega) <- 0
-          list_theta_e <- crossprod(crossprod(abs(Omega), tau[[gr]]), tau[[gc]]) / Denom
-      }
+      switch(v_distrib[e],
+        bernoulli = , poisson = {list_theta_e <- sumTau(d$don) / Denom},
+        laplace = {list_theta_e <- sumTau(d$absdon) / Denom},
+        gaussian = {
+          list_theta_e <- list()
+          list_theta_e$mean <- sumTau(d$don) / Denom
+          A <- sumTau(d$don2) / Denom
+          list_theta_e$var <-  A - list_theta_e$mean^2
+        },
+        ZIgaussian = {
+          list_theta_e <- list()
+          DenomNZ <- sumTau(d$NZ)
+          list_theta_e$mean <- sumTau(d$NZdon) / DenomNZ
+          A <- sumTau(d$NZdon2) / DenomNZ
+          list_theta_e$var <-  A - list_theta_e$mean^2
+          list_theta_e$p0 <- 1 - DenomNZ / Denom
+        })
       return(list_theta_e)})
 
     #prevent the values from being too close from 0 or 1 for pi, and from the bounds of the support for the others
@@ -152,93 +165,20 @@ varEMMBM <- function(dataR6,classifInit,tauInit = NULL, maxiterVE = NULL,maxiter
 
         for (q in 1:dataR6$Q)
           {
-          #----------------------------------------------------------------
           if (v_K[q] == 1) { tau[[q]] = matrix(1,ncol  = 1,nrow = n_q[q])
           }else{
-          #----------------------------------------------------------------
-          w_q <- where_q[[q]]
-          der <- lapply(as.list(as.data.frame(t(w_q))),function(l){
-            second_index <- matE[l[1],ifelse(l[2] == 1,2,1)]
-            qprime <- second_index
-
-            matlist_theta <- list_theta[[l[1]]]
-            don <- list_Mat[[l[1]]]
-            maskNA <- list_MaskNA[[l[1]]]
-            if (v_distrib[l[1]] == 'bernoulli' ) { Unmdon <- (1 - don) * maskNA }
-            #if (v_distrib[l[1]] %in% c('laplace','poisson','gaussian','ZIgaussian')) {Unit <- matrix(1,nrow(don),ncol(don))}
-            if (v_distrib[l[1]] %in% c('laplace','poisson','gaussian','ZIgaussian')) {Unit <- maskNA}
-
-            #if (v_distrib[l[1]] == 'ZIgaussian') { Zerosdon <- (don == 0) }
-            if (v_distrib[l[1]] == 'ZIgaussian') { NonZerosdon <- (don != 0); Zerosdon <- (don == 0) * maskNA }
-
-            #------------
-            if (qprime < 1)   #if sbm
-            {
-              #if (v_distrib[l[1]] == 'bernoulli' ) {diag(Unmdon) <- 0 }
-              #if (v_distrib[l[1]] %in% c('laplace','poisson','gaussian','ZIgaussian') ) {diag(Unit) <- 0 }
-              qprime <- q
-            }else{ # if lbm
-              if (l[2] == 2) #functional group q at stake in rows
-              {
-                don <- t(don)
-                if (v_distrib[l[1]] == 'bernoulli' ) {Unmdon <- t(Unmdon) }
-                if (v_distrib[l[1]]  %in% c('laplace','poisson','gaussian','ZIgaussian') ) {Unit <- t(Unit) }
-                #if (v_distrib[l[1]]  == 'ZIgaussian' ) {Zerosdon <- t(Zerosdon) }
-                if (v_distrib[l[1]] == 'ZIgaussian') { NonZerosdon <- t(NonZerosdon); Zerosdon <- t(Zerosdon) }
-
-                if (v_distrib[l[1]] %in% c('gaussian','ZIgaussian' )) {matlist_theta <- lapply(matlist_theta,function(theta){t(theta)})}else{matlist_theta = t(matlist_theta)}
-              }
-            #------------
+          L <- 0
+          for (term in termsVE[[q]]) {
+            theta <- list_theta[[term$e]]
+            if (term$transposeTheta) theta <- transposeTheta(theta)
+            L <- L + likVE(term$data, theta, tau[[term$qprime]], term$distrib)
+            if (!is.null(term$dataT)) {
+              L <- L + likVE(term$dataT, transposeTheta(theta), tau[[term$qprime]], term$distrib)
             }
+          }
 
-            #poisson or bernoulli likelihood
-            switch(v_distrib[l[1]],
-              bernoulli = {lik  = don %*% tcrossprod(tau[[qprime]],log(matlist_theta)) + Unmdon %*% tcrossprod(tau[[qprime]],log(1 - matlist_theta))},
-              poisson = {lik  = -Unit %*% tcrossprod(tau[[qprime]], matlist_theta) + don %*% tcrossprod(tau[[qprime]],log(matlist_theta))},
-              laplace  = {lik  = -Unit %*% tcrossprod(tau[[qprime]], log(2 * matlist_theta)) - abs(don) %*% tcrossprod(tau[[qprime]], 1/matlist_theta)},
-              gaussian  = {lik = -0.5 * Unit %*% tcrossprod(tau[[qprime]], log(2 * pi * matlist_theta$var) + matlist_theta$mean^2/matlist_theta$var) - 0.5 * don^2 %*% tcrossprod(tau[[qprime]], 1/matlist_theta$var) + don %*% tcrossprod(tau[[qprime]], matlist_theta$mean/matlist_theta$var)},
-              ZIgaussian  = {
-                likGauss = -0.5 * NonZerosdon %*% tcrossprod(tau[[qprime]], log(2 * pi * matlist_theta$var) + matlist_theta$mean^2/matlist_theta$var) - 0.5 * ( NonZerosdon  * don^2) %*% tcrossprod(tau[[qprime]], 1/matlist_theta$var) + (NonZerosdon * don) %*% tcrossprod(tau[[qprime]], matlist_theta$mean/matlist_theta$var)
-                likZeros = Zerosdon %*% tcrossprod(tau[[qprime]],log(matlist_theta$p0)) + (NonZerosdon) %*% tcrossprod(tau[[qprime]],log(1 - matlist_theta$p0))
-                lik  = likGauss + likZeros}
-            )
-
-
-
-            if (second_index < 0)#sbm but non sym
-            {
-              don <- t(don)
-              if (v_distrib[l[1]] == 'bernoulli' ) { Unmdon <- t(Unmdon) }
-              if (v_distrib[l[1]]  %in% c('laplace','poisson','gaussian','ZIgaussian') ) {Unit <- t(Unit) }
-              if (v_distrib[l[1]]  == 'ZIgaussian' ) {Zerosdon <- t(Zerosdon); NonZerosdon <- t(NonZerosdon) }
-              if (v_distrib[l[1]] %in% c('gaussian', 'ZIgaussian' )) {
-                matlist_theta <- lapply(matlist_theta,function(theta){t(theta)})
-              }else{matlist_theta <- t(matlist_theta)}
-
-              switch(v_distrib[l[1]],
-                bernoulli = {lik = lik + don %*% tcrossprod(tau[[qprime]],log(matlist_theta)) + Unmdon %*% tcrossprod(tau[[qprime]],log(1 - matlist_theta))},
-                poisson =   {lik = lik - Unit %*% tcrossprod(tau[[qprime]], matlist_theta)  +   don %*% tcrossprod(tau[[qprime]],log(matlist_theta))},
-                laplace  =  {lik = lik - Unit %*% tcrossprod(tau[[qprime]], log(2 * matlist_theta)) - abs(don) %*% tcrossprod(tau[[qprime]], 1/matlist_theta)},
-                gaussian  = {lik = lik - 0.5 * Unit %*% tcrossprod(tau[[qprime]], log(2 * pi * matlist_theta$var) + matlist_theta$mean^2/matlist_theta$var) - 0.5 * don^2 %*% tcrossprod(tau[[qprime]], 1/matlist_theta$var) + don %*% tcrossprod(tau[[qprime]], matlist_theta$mean/matlist_theta$var)},
-                ZIgaussian  = {
-                  likGauss = -0.5 *  NonZerosdon %*% tcrossprod(tau[[qprime]], log(2 * pi * matlist_theta$var) + matlist_theta$mean^2/matlist_theta$var) - 0.5 * ( NonZerosdon  * don^2) %*% tcrossprod(tau[[qprime]], 1/matlist_theta$var) + (NonZerosdon * don) %*% tcrossprod(tau[[qprime]], matlist_theta$mean/matlist_theta$var)
-                  likZeros = Zerosdon %*% tcrossprod(tau[[qprime]],log(matlist_theta$p0)) + (NonZerosdon) %*% tcrossprod(tau[[qprime]],log(1 - matlist_theta$p0))
-                #
-                #
-                # ZIgaussian  = {
-                #   likGauss = -0.5 * ((1 - Zerosdon) * Unit) %*% tcrossprod(tau[[qprime]], log(2 * pi * matlist_theta$var) + matlist_theta$mean^2/matlist_theta$var) - 0.5 * ((1 - Zerosdon)* don^2) %*% tcrossprod(tau[[qprime]], 1/matlist_theta$var) + ((1 - Zerosdon)*don) %*% tcrossprod(tau[[qprime]], matlist_theta$mean/matlist_theta$var)
-                #   likZeros = Zerosdon %*% tcrossprod(tau[[qprime]],log(matlist_theta$p0)) + (1 - Zerosdon) %*% tcrossprod(tau[[qprime]],log(1 - matlist_theta$p0))
-                  lik = lik + likGauss + likZeros
-                 }
-              )
-            }
-            return(lik)
-          })# ----- fin der
-          L <- (Reduce('+',der))
-
-          B <- L + matrix(log(list_pi[[q]]),nrow = nrow(tau[[q]]),ncol = v_K[q],byrow = TRUE)
-          #B <- B - max(B)
-          B <- B - matrix(apply(B,1,mean),nrow = n_q[q],ncol = v_K[q],byrow = FALSE)
+          B <- L + rep(log(list_pi[[q]]), each = n_q[q])
+          B <- B - rowMeans(B)
           B[B > 709] = 709
 
 
@@ -293,3 +233,40 @@ varEMMBM <- function(dataR6,classifInit,tauInit = NULL, maxiterVE = NULL,maxiter
   return( list(paramEstim = paramEstim,ICL = ICL,vJ = vJ, convergence = (no.convergence == 0)))
 }
 
+
+
+## Transforms of an interaction matrix used by the VEM, by distribution.
+## don: the data, NA replaced by 0; maskNA: 1 if observed, 0 if missing
+prepareDataVEM <- function(don, maskNA, distrib)
+{
+  switch(distrib,
+    bernoulli = list(don = don, Unmdon = (1 - don) * maskNA),
+    poisson = list(don = don, Unit = maskNA),
+    laplace = list(absdon = abs(don), Unit = maskNA),
+    gaussian = list(don = don, don2 = don^2, Unit = maskNA),
+    ZIgaussian = {
+      NZ <- 1 * (don != 0)
+      list(NZ = NZ, Z = (don == 0) * maskNA, NZdon = NZ * don, NZdon2 = NZ * don^2)
+    })
+}
+
+transposeTheta <- function(theta)
+{
+  if (is.list(theta)) lapply(theta, t) else t(theta)
+}
+
+## Contribution of a network to the VE step of the functional group in rows
+## of the data d (from prepareDataVEM), the group in columns having the
+## variational probabilities tauCol
+likVE <- function(d, theta, tauCol, distrib)
+{
+  switch(distrib,
+    bernoulli = d$don %*% tcrossprod(tauCol, log(theta)) + d$Unmdon %*% tcrossprod(tauCol, log(1 - theta)),
+    poisson = -d$Unit %*% tcrossprod(tauCol, theta) + d$don %*% tcrossprod(tauCol, log(theta)),
+    laplace = -d$Unit %*% tcrossprod(tauCol, log(2 * theta)) - d$absdon %*% tcrossprod(tauCol, 1/theta),
+    gaussian = -0.5 * d$Unit %*% tcrossprod(tauCol, log(2 * pi * theta$var) + theta$mean^2/theta$var) -
+      0.5 * d$don2 %*% tcrossprod(tauCol, 1/theta$var) + d$don %*% tcrossprod(tauCol, theta$mean/theta$var),
+    ZIgaussian = -0.5 * d$NZ %*% tcrossprod(tauCol, log(2 * pi * theta$var) + theta$mean^2/theta$var) -
+      0.5 * d$NZdon2 %*% tcrossprod(tauCol, 1/theta$var) + d$NZdon %*% tcrossprod(tauCol, theta$mean/theta$var) +
+      d$Z %*% tcrossprod(tauCol, log(theta$p0)) + d$NZ %*% tcrossprod(tauCol, log(1 - theta$p0)))
+}
