@@ -14,6 +14,9 @@
 # GREMLINS 0.2.2 - changing parallelization and initialisation
 
 * Now uses future for the parallelization
+* Faster variational EM (about 3 times faster on the example `MPEcoNetwork`, same results): the transforms of the data
+  are computed once instead of at each iteration of the VE step, and the rows of the VE step are centred with `rowMeans()`
+  instead of `apply()`
 * The vignettes are moved to the package `sbm` (vignettes *Stochastic Block Models for Multipartite networks: principle* and
   *Multipartite Stochastic Block Models*): GREMLINS should be used through `sbm`. A single short vignette (Quarto) remains, with the
   correspondence between the functions of the two packages.
