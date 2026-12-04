@@ -17,6 +17,9 @@
 * The vignettes are moved to the package `sbm` (vignettes *Stochastic Block Models for Multipartite networks: principle* and
   *Multipartite Stochastic Block Models*): GREMLINS should be used through `sbm`. A single short vignette (Quarto) remains, with the
   correspondence between the functions of the two packages.
+* `multipartiteBM(keep = TRUE)` returns all the models fitted during the search of the numbers of blocks: the models along
+  the search path and their neighbours (split of a block or merge of two blocks), one per vector of numbers of blocks. Before,
+  only the path was returned, which could be a single model when the initialisation was already the best one.
 * Reference to the published paper: Bar-Hen, Barbillon and Donnet (2022), Statistical Modelling <doi:10.1177/1471082X20963254> (also in `citation("GREMLINS")`).
 * Initialisation: by default (`initBM = TRUE`), the starting classifications of `multipartiteBM()` and `multipartiteBMFixedModel()`
   are obtained by fitting a SBM / LBM on each network with `blockmodels` (all combinations are tried), instead of a hierarchical clustering.
